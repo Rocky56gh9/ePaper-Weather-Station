@@ -5,7 +5,7 @@
     python3 weather_station.py --deep-clean             cycle the panel black/white first (nightly)
     python3 weather_station.py --force                  update even during quiet hours
     python3 weather_station.py --preview out.png        render to a PNG instead of the display
-    python3 weather_station.py --demo --preview out.png use bundled sample data; no API key or hardware
+    python3 weather_station.py --demo --preview out.png use bundled sample data; no network or hardware
     python3 weather_station.py --demo --screen inky_impression_5in7 --preview out.png   preview another screen
 """
 import argparse
@@ -19,19 +19,17 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-import requests
-
 import layouts
+import weather_source
 from displays import SCREENS, show
+from locations import find_zip
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.ini"
 SAMPLE_PATH = ROOT / "sample_data.json"
-CACHE_PATH = ROOT / "last_forecast.json"     # last good API response, shown when offline
+CACHE_PATH = ROOT / "last_forecast.json"     # last good forecast and its location, shown when offline
 SHOWN_PATH = ROOT / ".last_display"          # fingerprint of the image on the panel
 LOCK_PATH = ROOT / ".update.lock"
-
-ONE_CALL_URL = "https://api.openweathermap.org/data/3.0/onecall"
 
 # Callout thresholds when config.ini leaves them blank, in the configured units
 DEFAULT_THRESHOLDS = {
@@ -47,7 +45,7 @@ class StationError(Exception):
 
 
 class FetchError(StationError):
-    """OpenWeather couldn't be reached or refused the request; a cached forecast can stand in."""
+    """The forecast couldn't be fetched; a cached one can stand in."""
 
 
 def parse_hours(text, name):
@@ -74,19 +72,27 @@ def load_config(path):
         raise StationError(f"{path.name} not found. Run ./install.sh, or copy config.example.ini to config.ini and edit it.")
     parser = configparser.ConfigParser()
     parser.read(path)
-    if "openweather" not in parser:
-        raise StationError(f"{path.name} has no [openweather] section. Compare it with config.example.ini.")
-    weather = parser["openweather"]
+    # Older configs keep the location under [openweather], beside an API key that's no longer used
+    section = next((name for name in ("location", "openweather") if name in parser), None)
+    if section is None:
+        raise StationError(f"{path.name} has no [location] section. Compare it with config.example.ini.")
+    location = parser[section]
     display = parser["display"] if "display" in parser else {}
 
-    api_key = weather.get("api_key", "").strip()
-    if not api_key or api_key.startswith("YOUR_"):
-        raise StationError(f"Set api_key in {path.name}.")
-    try:
-        lat, lon = float(weather["latitude"]), float(weather["longitude"])
-    except (KeyError, ValueError):
-        raise StationError(f"Set latitude and longitude in {path.name} as decimal numbers, e.g. 51.51 and -0.13.")
-    units = weather.get("units", "imperial").strip().lower()
+    zip_code = location.get("zip", "").strip()
+    if zip_code:
+        place = find_zip(zip_code)
+        if place is None:
+            raise StationError(f"{zip_code} in {path.name} isn't a US ZIP code this station knows. "
+                               "Correct it, or leave zip blank and set latitude and longitude.")
+        lat, lon = place.lat, place.lon
+    else:
+        try:
+            lat, lon = float(location["latitude"]), float(location["longitude"])
+        except (KeyError, ValueError):
+            raise StationError(f"Set zip in {path.name}, or latitude and longitude as decimal numbers, "
+                               "e.g. 51.51 and -0.13.")
+    units = location.get("units", "imperial").strip().lower()
     if units not in DEFAULT_THRESHOLDS:
         raise StationError(f"units in {path.name} must be imperial or metric.")
 
@@ -110,7 +116,7 @@ def load_config(path):
         raise StationError(f"rotate in {path.name} must be 0 or 180.")
 
     return {
-        "api_key": api_key, "lat": lat, "lon": lon, "units": units,
+        "lat": lat, "lon": lon, "units": units,
         "thresholds": thresholds,
         "quiet_hours": parse_hours(display.get("quiet_hours", ""), "quiet_hours"),
         "evening_starts": evening_starts,
@@ -120,53 +126,46 @@ def load_config(path):
 
 
 def fetch_weather(cfg):
-    params = {
-        "lat": cfg["lat"],
-        "lon": cfg["lon"],
-        "units": cfg["units"],
-        "exclude": "minutely",
-        "appid": cfg["api_key"],
-    }
-    # Error messages deliberately omit the request URL, which contains the API key
+    cached, _ = load_cache(cfg)
     try:
-        resp = requests.get(ONE_CALL_URL, params=params, timeout=30)
-    except requests.RequestException as e:
-        raise FetchError(f"Could not reach OpenWeather ({type(e).__name__}). Check the network connection.") from None
-    if resp.status_code == 401:
-        raise StationError(
-            "OpenWeather rejected the API key (401). One Call API 3.0 needs its own subscription on your "
-            "account, and new keys can take a couple of hours to activate."
-        )
-    if resp.status_code != 200:
-        raise FetchError(f"OpenWeather returned HTTP {resp.status_code}.")
-    return resp.json()
+        return weather_source.fetch(cfg["lat"], cfg["lon"], cfg["units"],
+                                    previous_alerts=cached.get("alerts", []) if cached else [])
+    except weather_source.SourceError as e:
+        raise FetchError(str(e)) from None
 
 
-def save_cache(data, fetched_at):
+def cache_key(cfg):
+    """A cached forecast is only good for the place and units it was fetched for."""
+    return [cfg["lat"], cfg["lon"], cfg["units"]]
+
+
+def save_cache(cfg, data, fetched_at):
     tmp = CACHE_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"fetched_at": fetched_at.timestamp(), "data": data}))
+    tmp.write_text(json.dumps({"fetched_at": fetched_at.timestamp(), "for": cache_key(cfg), "data": data}))
     os.replace(tmp, CACHE_PATH)  # atomic, so a power cut never leaves a half-written cache
 
 
-def load_cache():
+def load_cache(cfg):
     try:
         cached = json.loads(CACHE_PATH.read_text())
+        if cached["for"] != cache_key(cfg):
+            return None, None
         return cached["data"], datetime.fromtimestamp(cached["fetched_at"], timezone.utc)
     except (OSError, ValueError, KeyError):
         return None, None
 
 
 def get_forecast(cfg, now):
-    """Return (data, offline_since). Falls back to the cached forecast when OpenWeather is unreachable."""
+    """Return (data, offline_since). Falls back to the cached forecast when a new one can't be fetched."""
     try:
         data = fetch_weather(cfg)
     except FetchError as e:
-        data, fetched_at = load_cache()
+        data, fetched_at = load_cache(cfg)
         if data is None:
             raise
         log.warning("%s Showing the forecast from %s.", e, fetched_at.astimezone().strftime("%-m/%-d %-I:%M %p"))
         return data, fetched_at
-    save_cache(data, now)
+    save_cache(cfg, data, now)
     return data, None
 
 
@@ -177,7 +176,7 @@ def fingerprint(image):
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--preview", metavar="PNG", help="save the rendered screen to an image instead of the display")
-    parser.add_argument("--demo", action="store_true", help="use sample_data.json instead of calling OpenWeather")
+    parser.add_argument("--demo", action="store_true", help="use sample_data.json instead of fetching a forecast")
     parser.add_argument("--deep-clean", action="store_true", help="cycle the panel black and white before drawing")
     parser.add_argument("--force", action="store_true", help="update even during quiet hours or when nothing changed")
     parser.add_argument("--screen", choices=SCREENS, help="render for this screen instead of the one in config.ini")

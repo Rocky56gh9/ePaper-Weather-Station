@@ -24,6 +24,7 @@ jobs:
       - run: python weather_station.py --demo --preview preview.png
       - run: python weather_station.py --demo --screen inky_what --preview preview-inky.png
       - run: python weather_station.py --demo --screen inky_impression_5in7 --preview preview-impression.png
+      - run: python weather_station.py --demo --screen waveshare_7in3f --preview preview-waveshare-7in3f.png
       - uses: actions/upload-artifact@v7
         with:
           name: preview-python${{ matrix.python }}

@@ -1,4 +1,4 @@
-"""The compact layout for small screens (Waveshare 3.52", Inky wHAT), from a One Call API 3.0 response.
+"""The compact layout for small screens (Waveshare 3.52", Inky wHAT), from a One Call-style forecast.
 
 Positions are written for the original 360x240 design and scaled to the target screen's width;
 any extra height goes to the 12-hour chart. Screen regions (landscape):

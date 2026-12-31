@@ -2,7 +2,7 @@
 evening_starts, offline_since) and returns a palette image ready for that screen's driver.
 
     compact      small 2- and 3-ink screens (Waveshare 3.52", Inky wHAT)
-    impression   the 7-color Inky Impression 5.7": 24-hour chart, 7-day outlook, details grid
+    impression   7-color screens (Inky Impression 5.7", Waveshare 7.3" F): 24-hour chart, 7-day outlook, details grid
 """
 import importlib
 

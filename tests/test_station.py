@@ -12,10 +12,12 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import layouts  # noqa: E402
+import weather_source  # noqa: E402
 import weather_station as ws  # noqa: E402
-from displays import SCREENS  # noqa: E402
-from layouts import common, impression  # noqa: E402
+from displays import SCREENS, waveshare_7in3f  # noqa: E402
+from layouts import common, impression, summary  # noqa: E402
 from layouts import compact as layout  # noqa: E402
+from locations import find_zip  # noqa: E402
 
 SAMPLE = json.loads((ROOT / "sample_data.json").read_text())
 logging.disable(logging.CRITICAL)
@@ -23,7 +25,7 @@ logging.disable(logging.CRITICAL)
 
 def write_config(path, quiet="", **display):
     text = (ROOT / "config.example.ini").read_text()
-    text = text.replace("YOUR_OPENWEATHER_API_KEY", "abc123").replace("YOUR_LATITUDE", "51.51").replace("YOUR_LONGITUDE", "-0.13")
+    text = text.replace("YOUR_ZIP", "08540")
     lines = []
     for line in text.splitlines():
         key = line.split(" =")[0]
@@ -52,12 +54,20 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["thresholds"]["wind"], 20)
 
     def test_rejects_bad_values(self):
-        for kwargs in ({"quiet": "5"}, {"quiet": "0-25"}, {"wind": "lots"}, {"screen": "kindle"}, {"rotate": "90"}):
+        for kwargs in ({"zip": "00000"}, {"zip": ""}, {"quiet": "5"}, {"quiet": "0-25"}, {"wind": "lots"}, {"screen": "kindle"}, {"rotate": "90"}):
             write_config(self.path, **kwargs)
             with self.assertRaises(ws.StationError):
                 ws.load_config(self.path)
 
-    def test_config_without_display_section(self):
+    def test_zip_or_coordinates(self):
+        write_config(self.path, latitude="51.51", longitude="-0.13")
+        cfg = ws.load_config(self.path)
+        self.assertEqual((cfg["lat"], cfg["lon"]), (40.3666, -74.6408))  # the ZIP wins
+        write_config(self.path, zip="", latitude="51.51", longitude="-0.13")
+        cfg = ws.load_config(self.path)
+        self.assertEqual((cfg["lat"], cfg["lon"]), (51.51, -0.13))
+
+    def test_older_config_still_works(self):
         self.path.write_text("[openweather]\napi_key = abc123\nlatitude = 1\nlongitude = 2\n")
         cfg = ws.load_config(self.path)
         self.assertIsNone(cfg["quiet_hours"])
@@ -97,7 +107,7 @@ class MainTests(unittest.TestCase):
 
     def fake_fetch(self, cfg):
         if not self.network_up:
-            raise ws.FetchError("Could not reach OpenWeather (ConnectionError).")
+            raise ws.FetchError("Could not reach Open-Meteo (ConnectionError).")
         data = copy.deepcopy(SAMPLE)
         data["current"]["dt"] = int(datetime.now(timezone.utc).timestamp())
         return data
@@ -118,13 +128,21 @@ class MainTests(unittest.TestCase):
         self.assertEqual(ws.main(["--force"]), 0)
         self.assertEqual(self.shown, [False, False])
 
+    def test_cache_is_not_reused_for_another_location(self):
+        ws.main([])
+        self.network_up = False
+        self.shown.clear()
+        write_config(self.config, zip="98101")
+        self.assertEqual(ws.main([]), 1)
+        self.assertEqual(self.shown, [])
+
     def test_offline_without_cache_leaves_panel_alone(self):
         self.network_up = False
         self.assertEqual(ws.main([]), 1)
         self.assertEqual(self.shown, [])
 
-    def test_inky_screens_render_at_their_size(self):
-        for screen, size in (("inky_what", (400, 300)), ("inky_impression_5in7", (600, 448))):
+    def test_screens_render_at_their_size(self):
+        for screen, size in (("inky_what", (400, 300)), ("waveshare_7in3f", (800, 480)), ("inky_impression_5in7", (600, 448))):
             write_config(self.config, screen=screen, rotate="180")
             self.assertEqual(ws.main(["--force"]), 0)
             self.assertEqual(self.last[0], screen)
@@ -188,15 +206,18 @@ class LayoutTests(unittest.TestCase):
 
 
 class ImpressionTests(unittest.TestCase):
-    """The 7-color Inky Impression 5.7" layout."""
+    """The 7-color layout: Inky Impression 5.7" and Waveshare 7.3" (F)."""
 
     T = ws.DEFAULT_THRESHOLDS["imperial"]
     NOW = datetime.fromtimestamp(SAMPLE["current"]["dt"], timezone.utc)
 
     def render(self, data, hours=0, **kwargs):
-        image = layouts.render("inky_impression_5in7", data, "imperial", self.T, self.NOW + timedelta(hours=hours), **kwargs)
-        self.assertEqual(image.size, (600, 448))
-        return {index for _, index in image.getcolors()}
+        inks = set()
+        for screen, size in (("inky_impression_5in7", (600, 448)), ("waveshare_7in3f", (800, 480))):
+            image = layouts.render(screen, data, "imperial", self.T, self.NOW + timedelta(hours=hours), **kwargs)
+            self.assertEqual(image.size, size)
+            inks |= {index for _, index in image.getcolors()}
+        return inks
 
     def test_states_render_with_only_panel_inks(self):
         stormy = copy.deepcopy(SAMPLE)
@@ -221,12 +242,12 @@ class ImpressionTests(unittest.TestCase):
         for key in ("humidity", "pressure", "dew_point", "wind_deg"):
             sparse["current"].pop(key)
         for day in sparse["daily"]:
-            for key in ("moon_phase", "summary", "rain"):
+            for key in ("moon_phase", "rain"):
                 day.pop(key, None)
         self.render(sparse)
         self.render(sparse, hours=12)
         cells = impression.detail_cells(impression.Forecast(sparse, self.NOW, hours=24, days=7), "imperial", self.T, False)
-        self.assertEqual([label for label, _ in cells], ["Rain today", "Wind · gusts 14", "UV index today", "Sunrise – sunset"])
+        self.assertEqual([label for label, _ in cells], ["Rain today", "Wind · gusts 14", "UV index today", "Sunrise – sunset", "Daylight"])
 
     def test_icons_are_filled(self):
         # Sun discs fill yellow; rain and storm clouds, open at the bottom in the font, fill blue
@@ -280,6 +301,113 @@ class ImpressionTests(unittest.TestCase):
         self.assertEqual(impression.rain_amount(4.2, "imperial"), "0.17 in")
         self.assertEqual(impression.pressure_text(1014, "imperial"), "29.94 in")
         self.assertEqual(impression.pressure_trend(common.Forecast(SAMPLE, self.NOW, hours=24)), "falling")
+
+
+class SourceTests(unittest.TestCase):
+    """Open-Meteo and weather.gov responses converted to the One Call structure."""
+
+    RAW = {
+        "timezone": "America/New_York", "utc_offset_seconds": -18000,
+        "current": {"time": 1000, "temperature_2m": 40, "apparent_temperature": 35, "relative_humidity_2m": 60,
+                    "dew_point_2m": 30, "weather_code": 2, "cloud_cover": 50, "pressure_msl": 1015,
+                    "wind_speed_10m": 5, "wind_gusts_10m": 12, "wind_direction_10m": 90},
+        "hourly": {"time": [0, 3600, 7200], "temperature_2m": [40, 41, 42], "precipitation_probability": [0, 80, None],
+                   "precipitation": [0, 1.5, None], "weather_code": [3, 61, 3], "cloud_cover": [90, 100, 90],
+                   "pressure_msl": [1015, 1014, 1013]},
+        "daily": {"time": [0], "weather_code": [61], "temperature_2m_max": [45], "temperature_2m_min": [30],
+                  "sunrise": [25000], "sunset": [60000], "uv_index_max": [None],
+                  "precipitation_probability_max": [80], "precipitation_sum": [1.5]},
+    }
+
+    def test_rain_belongs_to_the_hour_it_falls_in(self):
+        hourly = weather_source.convert(self.RAW, [])["hourly"]
+        # Open-Meteo's 01:00 row reports rain that fell from 00:00 to 01:00
+        self.assertEqual([(h["dt"], h["pop"], h["rain"]["1h"]) for h in hourly], [(0, 0.8, 1.5), (3600, 0, 0)])
+
+    def test_missing_values_become_zero(self):
+        self.assertEqual(weather_source.convert(self.RAW, [])["daily"][0]["uvi"], 0)
+
+    def test_moon_phase(self):
+        full = datetime(2025, 1, 13, 22, 27, tzinfo=timezone.utc).timestamp()
+        self.assertAlmostEqual(weather_source.moon_phase(full), 0.5, delta=0.035)
+
+    def test_alerts_are_merged_and_sorted(self):
+        def alert(event, severity, onset, ends):
+            return {"properties": {"event": event, "severity": severity, "onset": onset, "ends": ends}}
+        alerts = weather_source.parse_alerts([
+            alert("Wind Advisory", "Moderate", "2026-01-01T10:00:00-05:00", "2026-01-01T12:00:00-05:00"),
+            alert("Tornado Warning", "Extreme", "2026-01-01T10:00:00-05:00", "2026-01-01T11:00:00-05:00"),
+            alert("Wind Advisory", "Moderate", "2026-01-01T11:00:00-05:00", "2026-01-01T18:00:00-05:00"),
+        ])
+        self.assertEqual([a["event"] for a in alerts], ["Tornado Warning", "Wind Advisory"])
+        self.assertEqual(alerts[1]["end"] - alerts[1]["start"], 8 * 3600)
+
+    def fetch(self, alert_status, body=None):
+        def get(url, **kwargs):
+            resp = mock.Mock(status_code=200 if url == weather_source.FORECAST_URL else alert_status)
+            resp.json.return_value = self.RAW if url == weather_source.FORECAST_URL else body
+            if resp.status_code >= 400:
+                resp.raise_for_status.side_effect = weather_source.requests.HTTPError()
+            return resp
+        with mock.patch.object(weather_source.requests, "get", get):
+            return weather_source.fetch(40, -74, "imperial", previous_alerts=[{"event": "Flood Warning"}])["alerts"]
+
+    def test_previous_alerts_survive_an_alert_outage_only(self):
+        self.assertEqual(self.fetch(503), [{"event": "Flood Warning"}])
+        self.assertEqual(self.fetch(400), [])                    # outside the US
+        self.assertEqual(self.fetch(200, {"features": []}), [])  # the alert has ended
+
+
+class LocationTests(unittest.TestCase):
+    def test_lookup(self):
+        self.assertEqual(find_zip("08540")[1:3], ("Princeton", "NJ"))
+        self.assertEqual(find_zip(" 08540-1234 ").city, "Princeton")
+        for bad in ("", "0854", "00000", "ABCDE", "Princeton"):
+            self.assertIsNone(find_zip(bad))
+
+
+class SummaryTests(unittest.TestCase):
+    def describe(self, wet=(), code=804, pop=0.8, clouds=50, start=0, dry_code=802):
+        """Summary of a day from hour start on, with precipitation of the given code in the wet hours."""
+        hours = [{"dt": h * 3600, "clouds": clouds, "pop": pop if h in wet else 0,
+                  "weather": [{"id": code if h in wet else dry_code}]} for h in range(start, 24)]
+        return summary.summarize(hours, lambda ts: datetime.fromtimestamp(ts, timezone.utc))
+
+    def test_sentences(self):
+        self.assertEqual(self.describe(), "Expect partly cloudy skies.")
+        self.assertEqual(self.describe([8, 9], 300), "Expect partly cloudy skies, with drizzle in the morning.")
+        self.assertEqual(self.describe([14], 501, pop=0.4),
+                         "Expect partly cloudy skies, with a chance of rain in the afternoon.")
+        self.assertEqual(self.describe([9, 14], 601, clouds=95),
+                         "Expect cloudy skies, with snow in the morning and afternoon.")
+        self.assertEqual(self.describe([2, 9], 501), "Expect partly cloudy skies, with rain before dawn and in the morning.")
+        self.assertEqual(self.describe(range(7, 22), 501, clouds=100),
+                         "Expect cloudy skies, with rain through much of the day.")
+        self.assertEqual(self.describe([14], 804, pop=0.4),
+                         "Expect partly cloudy skies, with a chance of precipitation in the afternoon.")
+        self.assertEqual(self.describe(dry_code=741), "Expect fog.")
+        self.assertEqual(self.describe([8], 501, start=12), "Expect partly cloudy skies.")  # the rain has passed
+        self.assertEqual(summary.summarize([], None), "")
+
+    def test_every_sky_is_an_adjective(self):
+        self.assertEqual([summary.sky_words(c) for c in (0, 20, 50, 80, 100)],
+                         ["clear", "mostly clear", "partly cloudy", "mostly cloudy", "cloudy"])
+
+
+class DriverTests(unittest.TestCase):
+    def test_waveshare_7in3f_sends_the_layout_inks(self):
+        image = layouts.render("waveshare_7in3f", SAMPLE, "imperial", ws.DEFAULT_THRESHOLDS["imperial"], ImpressionTests.NOW)
+        module = mock.MagicMock()
+        epd = module.EPD.return_value
+        epd.width, epd.height = 800, 480
+        package = mock.MagicMock(epd7in3f=module)
+        with mock.patch.dict(sys.modules, {"waveshare_epd": package, "waveshare_epd.epd7in3f": module}):
+            waveshare_7in3f.show(image)
+        sent = epd.display.call_args[0][0]
+        self.assertEqual(len(sent), 800 * 480 // 2)
+        unpacked = bytes(ink for byte in sent for ink in (byte >> 4, byte & 15))
+        self.assertEqual(unpacked, image.tobytes())
+        epd.sleep.assert_called_once()
 
 
 if __name__ == "__main__":

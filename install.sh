@@ -25,30 +25,39 @@ else
         echo "  1) Waveshare 3.52\" e-Paper HAT"
         echo "  2) Pimoroni Inky wHAT"
         echo "  3) Pimoroni Inky Impression 5.7\" (7-color)"
+        echo "  4) Waveshare 7.3\" e-Paper HAT (F) (7-color)"
         read -rp "Choice [1]: " choice
-        until [[ "${choice:-1}" =~ ^[123]$ ]]; do read -rp "1, 2, or 3: " choice; done
+        until [[ "${choice:-1}" =~ ^[1234]$ ]]; do read -rp "1, 2, 3, or 4: " choice; done
         case "${choice:-1}" in
             2) screen=inky_what ;;
             3) screen=inky_impression_5in7 ;;
+            4) screen=waveshare_7in3f ;;
             *) screen=waveshare_3in52 ;;
         esac
-        read -rp "OpenWeather API key: " api_key
-        until [[ "$api_key" =~ ^[A-Za-z0-9]+$ ]]; do read -rp "Letters and digits only. API key: " api_key; done
-        read -rp "Latitude (e.g. 51.51): " lat
-        until [[ "$lat" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; do read -rp "Decimal number, please. Latitude: " lat; done
-        read -rp "Longitude (e.g. -0.13): " lon
-        until [[ "$lon" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; do read -rp "Decimal number, please. Longitude: " lon; done
+        lat="" lon=""
+        read -rp "US ZIP code (leave blank to enter coordinates): " zip
+        until [ -z "$zip" ] || place="$(python3 locations.py "$zip" 2>/dev/null)"; do
+            read -rp "That ZIP code isn't in the table. Try again, or leave blank: " zip
+        done
+        if [ -n "$zip" ]; then
+            echo "Location: $place"
+        else
+            read -rp "Latitude (e.g. 51.51): " lat
+            until [[ "$lat" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; do read -rp "Decimal number, please. Latitude: " lat; done
+            read -rp "Longitude (e.g. -0.13): " lon
+            until [[ "$lon" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; do read -rp "Decimal number, please. Longitude: " lon; done
+        fi
         read -rp "Units: imperial or metric [imperial]: " units
         units="${units:-imperial}"
         until [[ "$units" =~ ^(imperial|metric)$ ]]; do read -rp "imperial or metric: " units; done
         sed -i -e "s/^screen = .*/screen = $screen/" \
-               -e "s/^api_key = .*/api_key = $api_key/" \
-               -e "s/^latitude = .*/latitude = $lat/" \
-               -e "s/^longitude = .*/longitude = $lon/" \
+               -e "s/^zip =.*/zip = $zip/" \
+               -e "s/^latitude =.*/latitude = $lat/" \
+               -e "s/^longitude =.*/longitude = $lon/" \
                -e "s/^units = .*/units = $units/" config.ini
     else
         config_ready=false
-        echo "Created config.ini. Edit it with your screen, API key, and location before the first update."
+        echo "Created config.ini. Edit it with your screen and location before the first update."
     fi
 fi
 screen="$(sed -nE 's/^screen *= *([a-z0-9_]+).*/\1/p' config.ini | head -1)"
