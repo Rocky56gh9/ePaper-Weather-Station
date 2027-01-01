@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ station }} - Weather station</title>
+<style>
+  :root { color-scheme: light dark; --ink: #1d1b1e; --paper: #fbfaf7; --line: #8b8790; --blue: #2f4a8a; --red: #a3282d; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #eceaee; --paper: #1a191c; --line: #7d7982; --blue: #9db4f0; --red: #ff9a94; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.45 system-ui, sans-serif; }
+  main { max-width: 27rem; margin: 0 auto; padding: 1.75rem 1.25rem 3rem; }
+  h1 { font-size: 1.55rem; line-height: 1.2; margin: 0 0 .35rem; }
+  .unit { margin: 0 0 1.5rem; }
+  label, legend { display: block; font-weight: 600; margin: 0 0 .35rem; padding: 0; }
+  .field { margin: 0 0 1.35rem; border: 0; padding: 0; }
+  input:not([type=radio]):not([type=checkbox]), select { width: 100%; min-height: 3rem; padding: .5rem .75rem; font: inherit;
+    color: inherit; background: transparent; border: 1.5px solid var(--line); border-radius: 6px; }
+  option { color: #1d1b1e; background: #fff; }
+  :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+  button { font: inherit; font-weight: 600; min-height: 3rem; border-radius: 6px; cursor: pointer; }
+  button[type=submit] { width: 100%; border: 0; background: var(--ink); color: var(--paper); }
+  .link { min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--blue); text-decoration: underline; }
+  .choice { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.75rem; margin-right: 1.5rem; font-weight: 400; }
+  .choice input { width: 1.2rem; height: 1.2rem; margin: 0; }
+  .hint { margin: .35rem 0 0; min-height: 1.45em; }
+  .error { color: var(--red); font-weight: 600; margin: 0 0 1.35rem; }
+  summary { min-height: 2.75rem; display: flex; align-items: center; cursor: pointer; color: var(--blue); }
+  p { overflow-wrap: anywhere; }
+</style>
+</head>
+<body><main>{% block main %}{% endblock %}</main></body>
+</html>

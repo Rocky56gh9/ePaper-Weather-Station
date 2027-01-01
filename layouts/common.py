@@ -6,6 +6,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .summary import summarize
+
 FONT_DIR = Path(__file__).resolve().parent.parent / "fonts"
 WIND_UNITS = {"imperial": "mph", "metric": "m/s"}
 
@@ -143,10 +145,16 @@ class Forecast:
         self.next_days = [d for d in daily if self.local(d["dt"]).date() > today][:days]
 
         hour_start = self.now.timestamp() - 3600
-        self.hours = [h for h in data["hourly"] if h["dt"] > hour_start][:hours]
+        self.hours_ahead = [h for h in data["hourly"] if h["dt"] > hour_start]
+        self.hours = self.hours_ahead[:hours]
 
     def local(self, ts):
         return datetime.fromtimestamp(ts, self.tz)
+
+    def summary(self, day):
+        """A sentence about what's left of day (an entry from daily), or "" without hourly data for it."""
+        date = self.local(day["dt"]).date()
+        return summarize([h for h in self.hours_ahead if self.local(h["dt"]).date() == date], self.local)
 
     @property
     def is_night(self):

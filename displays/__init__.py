@@ -9,6 +9,7 @@ Screen = namedtuple("Screen", "size layout accent")
 
 SCREENS = {
     "waveshare_3in52": Screen((360, 240), "compact", None),
+    "waveshare_7in3f": Screen((800, 480), "impression", None),
     "inky_what": Screen((400, 300), "compact", "red"),
     "inky_impression_5in7": Screen((600, 448), "impression", None),
 }

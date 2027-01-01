@@ -1,4 +1,7 @@
-"""The Inky Impression 5.7" layout (600x448, 7 inks), from a One Call API 3.0 response.
+"""The 7-color layout (Inky Impression 5.7", Waveshare 7.3" F), from a One Call-style forecast.
+
+Positions are written for a screen 448 units tall. A 600x448 Impression is 600 units wide; the wider
+800x480 Waveshare is about 747, and the details grid uses the extra width for a third column.
 
     +--------------------------+-------------------------------+
     | icon  48°                | Rain today      Wind          |  now, plus a details grid
@@ -35,7 +38,7 @@ from PIL import Image, ImageDraw
 from .common import (GLYPHS, WIND_UNITS, Canvas, Forecast, clock, compass, condition_kind, deg,
                      font, moon_glyph, moon_name)
 
-DESIGN_WIDTH = 600
+DESIGN_HEIGHT = 448
 
 # The panel's ink order, as used by Pimoroni's inky library for the Impression
 BLACK, WHITE, GREEN, BLUE, RED, YELLOW, ORANGE = range(7)
@@ -129,7 +132,8 @@ def wrap(c, text, kind, size, widths):
 
 class ImpressionCanvas(Canvas):
     def __init__(self, width, height):
-        super().__init__(width, height, PALETTE, WHITE, DESIGN_WIDTH)
+        self.design_width = width * DESIGN_HEIGHT / height
+        super().__init__(width, height, PALETTE, WHITE, self.design_width)
         self.footer_top = height - self.px(FOOTER_HEIGHT)
 
 
@@ -285,7 +289,7 @@ def draw_now_panel(c, fc, units, evening):
         c.text((12, y), f"↑{deg(fc.today['temp']['max'])}  ↓{deg(fc.today['temp']['min'])}", "bold", 20, fill=BLACK)
 
 
-def detail_cells(fc, units, thresholds, evening):
+def detail_cells(fc, units, thresholds, evening, count=8):
     """(label, draw) pairs for the details grid; draw(c, x, y) renders the value line."""
     cells = []
 
@@ -363,13 +367,22 @@ def detail_cells(fc, units, thresholds, evening):
             c.text((x + 40, y - 18), moon_glyph(phase), "icons", 14, fill=BLACK)
             c.text((x, y + 2), c.fit(moon_name(phase), "bold", 15, c.px(142)), "bold", 15, fill=BLACK)
         cells.append(("Moon", moon))
-    return cells[:8]
+
+    minutes = round((fc.today["sunset"] - fc.today["sunrise"]) / 60)
+    cells.append(("Daylight", lambda c, x, y: c.text(
+        (x, y), f"{minutes // 60}h {minutes % 60}m", "bold", 19, fill=BLACK)))
+    return cells[:count]
 
 
 def draw_details(c, fc, units, thresholds, evening):
-    left, top, column, row = 306, 6, 148, 41
-    for i, (label, draw_value) in enumerate(detail_cells(fc, units, thresholds, evening)):
-        x, y = left + column * (i % 2), top + row * (i // 2)
+    left, top, column = 306, 6, 148
+    columns = int((c.design_width - left + 8) // column)
+    cells = detail_cells(fc, units, thresholds, evening, count=columns * 4 if columns == 2 else columns * 3)
+    row = 41 if columns == 2 else 55  # three columns need only three rows, so space them out
+    if columns > 2:
+        top += 4
+    for i, (label, draw_value) in enumerate(cells):
+        x, y = left + column * (i % columns), top + row * (i // columns)
         c.text((x, y), c.fit(label, "regular", 13, c.px(column - 8)), "regular", 13, fill=BLACK)
         draw_value(c, x, y + 16)
 
@@ -521,9 +534,9 @@ def draw_footer(c, fc, units, thresholds, evening, updated_at, offline_since):
     first_width, full_width = c.width - c.px(28) - stamp_width, c.width - c.px(16)
 
     day = fc.next_days[0] if evening and fc.next_days else fc.today
-    summary = ""
-    if day.get("summary"):
-        summary = ("Tomorrow: " if day is not fc.today else "") + day["summary"].rstrip(".") + "."
+    summary = fc.summary(day)
+    if summary and day is not fc.today:
+        summary = "Tomorrow: " + summary[0].lower() + summary[1:]
 
     swing = fc.next_days[0]["temp"]["max"] - fc.today["temp"]["max"] if fc.next_days else 0
     if abs(swing) >= thresholds["temp_swing"]:
@@ -539,7 +552,7 @@ def draw_footer(c, fc, units, thresholds, evening, updated_at, offline_since):
 
 
 def render(data, units, thresholds, now, size=(600, 448), accent=None, evening_starts=18, offline_since=None):
-    """Draw the full screen as a palette image in the Impression's ink order.
+    """Draw the full screen as a palette image in the panel's ink order (both panels share it).
 
     now and offline_since are timezone-aware datetimes. offline_since marks the data as a cached
     forecast and replaces the footer with an offline banner. accent is unused: every ink is available.
