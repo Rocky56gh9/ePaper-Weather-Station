@@ -124,6 +124,25 @@ If it just enabled SPI, it asks you to reboot first. The display then updates wi
 
 Outside the US, enter coordinates instead of a ZIP code. To find them, right-click your location in Google Maps and click the numbers at the top of the menu to copy them.
 
+### 3. Set up from a phone (optional)
+
+This lets you change the location from a browser, and move the station to a new Wi-Fi network without a computer. It needs Raspberry Pi OS Bookworm or later.
+
+```sh
+./setup_page/install.sh
+```
+
+- **To change the location or units**, open `http://your-hostname.local` on the same Wi-Fi.
+- **In a new place**, plug the station in. After about a minute without a Wi-Fi network it knows, the display shows two QR codes. Scan the first to join the station's own Wi-Fi, then the second to open the setup page. Your phone may warn that this Wi-Fi has no internet; stay connected. Choose your network, enter its password and your ZIP code, and the forecast appears in about two minutes.
+
+<img src="docs/preview-setup.png" alt="Setup screen with two QR codes: join the station's Wi-Fi, then open the setup page" width="49%">
+
+**More than one station:** each needs its own hostname. Choose different ones in Raspberry Pi Imager, such as `weather-kitchen` and `weather-office`. If you leave the stock `raspberrypi`, the installer renames the station to something like `weather-4821`, a number that belongs to that Pi. The settings page shows the station's name and location at the top. A copied SD card gets a new hotspot and password when it first starts in another Pi, and a new name unless you chose the name yourself.
+
+A Wi-Fi outage never brings up the QR codes; the last forecast stays up. They appear only when the station starts and can't find a known network. It can't join networks that have a sign-in page, such as hotel Wi-Fi, and a Pi Zero only sees 2.4 GHz networks.
+
+The hotspot and network switching are handled by [comitup](https://github.com/davesteele/comitup). Anyone on your Wi-Fi can open the settings page, but it never shows your Wi-Fi password. To try the page on your computer, run `pip install flask qrcode`, then `python3 -m setup_page --demo`.
+
 ## Settings
 
 Edit `config.ini` with `nano config.ini`. Changes apply at the next update.
@@ -135,7 +154,7 @@ Edit `config.ini` with `nano config.ini`. Changes apply at the next update.
 | `screen` | `waveshare_3in52` | Which display is attached: `waveshare_3in52`, `waveshare_7in3f`, `inky_what`, or `inky_impression_5in7`. Rerun `./install.sh` after changing it. |
 | `rotate` | `0` | `180` if the display is mounted upside down. |
 | `units` | `imperial` | `imperial` (°F, mph) or `metric` (°C, m/s). |
-| `quiet_hours` | `0-5` | Hours to leave the display alone, as start-end on a 24-hour clock. `23-6` works too. Leave blank to update around the clock. |
+| `quiet_hours` | `0-5` | Hours to leave the display alone, as start-end on a 24-hour clock, in the location's time zone. `23-6` works too. Leave blank to update around the clock. |
 | `evening_starts` | `18` | Hour the top-left panel switches from today to tonight. |
 | `wind`, `gusts` | 15 / 25 mph (7 / 11 m/s) | Show a wind callout at or above these speeds (on 7-color screens, the wind turns orange). |
 | `uv_index` | `6` | Show a UV callout at or above this index. |
@@ -164,7 +183,7 @@ Edit `config.ini` with `nano config.ini`. Changes apply at the next update.
 Try layout changes on your computer first. No Pi needed:
 
 ```sh
-pip install pillow requests
+pip install pillow requests flask qrcode
 python3 weather_station.py --demo --preview preview.png
 ```
 
@@ -192,6 +211,8 @@ python3 -m unittest discover tests
 | ``isn't a US ZIP code this station knows`` | Check `zip` in `config.ini`. For a very new ZIP code, leave it blank and set `latitude` and `longitude`. |
 | `No such file or directory: '/dev/spidev0.0'` | SPI is off. Run `sudo raspi-config nonint do_spi 0`, then reboot. |
 | Display never changes | Check `journalctl -t epaper-weather` for errors, and confirm you're outside your quiet hours. Then check that the HAT is fully seated on all 40 pins. |
+| The settings page doesn't open, or the QR codes don't appear | Check `journalctl -u weather-setup -u comitup`. |
+| Your phone says it can't join the station's Wi-Fi | Scan the second code anyway; the phone may have joined. If the page doesn't open, choose the network in your phone's Wi-Fi settings and type the password shown on the display. |
 | `config.ini not found` | Run `./install.sh`, or `cp config.example.ini config.ini` and edit it. |
 | `No module named 'inky'` | You ran the station with the system `python3`, but `inky` is installed in the project's `.venv`. Use `.venv/bin/python weather_station.py` instead (see [Using it](#using-it)). |
 | Inky: `Chip Select: (line 8, GPIO8) currently claimed by spi0 CS0` | Add `dtoverlay=spi0-0cs` to `/boot/firmware/config.txt` (or `/boot/config.txt` on older systems) and reboot. `install.sh` does this for you. |
@@ -203,6 +224,7 @@ python3 -m unittest discover tests
 ```
 weather_station.py   settings, caching, scheduling rules, and the display driver calls
 weather_source.py    fetches the forecast and alerts
+setup_page/          optional phone-based setup: QR screens, hotspot, and settings page
 locations.py         ZIP code lookup, from data/us_zips.csv.gz
 layouts/             one layout per screen family, plus shared drawing code
 displays/            one driver per supported screen, and the screen profiles

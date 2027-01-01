@@ -18,6 +18,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import layouts
 import weather_source
@@ -30,6 +31,8 @@ SAMPLE_PATH = ROOT / "sample_data.json"
 CACHE_PATH = ROOT / "last_forecast.json"     # last good forecast and its location, shown when offline
 SHOWN_PATH = ROOT / ".last_display"          # fingerprint of the image on the panel
 LOCK_PATH = ROOT / ".update.lock"
+SETUP_FLAG = Path("/run/weather-setup/active")  # exists while setup_page has a QR code on the panel
+SETUP_SHOWN = "setup screen"                 # SHOWN_PATH's content when that happens
 
 # Callout thresholds when config.ini leaves them blank, in the configured units
 DEFAULT_THRESHOLDS = {
@@ -155,6 +158,16 @@ def load_cache(cfg):
         return None, None
 
 
+def local_hour(cfg, now):
+    """The hour at the station's location, which may not be the Pi's own time zone. Before the first
+    forecast for a location, the Pi's clock has to do."""
+    data, _ = load_cache(cfg)
+    try:
+        return now.astimezone(ZoneInfo(data["timezone"])).hour
+    except (TypeError, KeyError, ValueError, ZoneInfoNotFoundError):
+        return now.astimezone().hour
+
+
 def get_forecast(cfg, now):
     """Return (data, offline_since). Falls back to the cached forecast when a new one can't be fetched."""
     try:
@@ -187,10 +200,15 @@ def main(argv=None):
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
-    # Cron can start a run while a slow one is still refreshing the panel; never drive it twice at once
+    if SETUP_FLAG.exists() and not (args.force or args.preview):
+        log.info("The setup screen is showing; leaving the display alone.")
+        return 0
+
+    # Cron can start a run while a slow one is still refreshing the panel; never drive it twice at once.
+    # --force waits its turn instead, since someone asked for it.
     with open(LOCK_PATH, "w") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_EX if args.force else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             log.warning("Another update is still running; skipping this one.")
             return 0
@@ -211,7 +229,7 @@ def run(args):
             cfg = load_config(CONFIG_PATH)
             now = datetime.now(timezone.utc)
             quiet = cfg["quiet_hours"]
-            if quiet and in_hours(now.astimezone().hour, quiet) and not (args.force or args.deep_clean or args.preview):
+            if quiet and in_hours(local_hour(cfg, now), quiet) and not (args.force or args.deep_clean or args.preview):
                 log.info("Quiet hours (%d:00-%d:00); leaving the display alone.", *quiet)
                 return 0
             data, offline_since = get_forecast(cfg, now)

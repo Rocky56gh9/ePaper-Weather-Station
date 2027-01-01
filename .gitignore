@@ -2,6 +2,7 @@
 config.ini
 last_forecast.json
 last_forecast.tmp
+config.tmp
 .last_display
 .update.lock
 
@@ -10,3 +11,4 @@ __pycache__/
 *.swp
 .DS_Store
 .venv/
+.lgd-nfy*

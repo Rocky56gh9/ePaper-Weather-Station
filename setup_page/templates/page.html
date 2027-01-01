@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ "Set up your weather station" if setup else "Weather station settings" }}</h1>
+<p class="unit"><strong>{{ station }}</strong>{% if location %}, showing {{ location }}{% endif %}</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="/save">
+  {% if setup %}
+  <div class="field">
+    <label for="ssid">Wi-Fi network</label>
+    <select id="ssid" name="ssid" required>
+      <option value="">Choose a network</option>
+      {% for n in networks %}<option{% if n.ssid == values.ssid %} selected{% endif %}>{{ n.ssid }}</option>{% endfor %}
+    </select>
+    <button type="button" class="link" id="rescan">Look for networks again</button>
+  </div>
+  <div class="field">
+    <label for="password">Wi-Fi password</label>
+    <input id="password" name="password" type="password" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <label class="choice"><input type="checkbox" id="show"> Show password</label>
+  </div>
+  {% endif %}
+  <div class="field">
+    <label for="zip">ZIP code</label>
+    <input id="zip" name="zip" inputmode="numeric" maxlength="10" autocomplete="postal-code" value="{{ values.zip }}">
+    <p class="hint" id="place" aria-live="polite">{{ place }}</p>
+    <details{% if values.latitude and not values.zip %} open{% endif %}>
+      <summary>Not in the US?</summary>
+      <p>Leave the ZIP code blank and enter coordinates, such as 51.51 and -0.13 for London.</p>
+      <div class="field"><label for="latitude">Latitude</label><input id="latitude" name="latitude" value="{{ values.latitude }}"></div>
+      <div class="field"><label for="longitude">Longitude</label><input id="longitude" name="longitude" value="{{ values.longitude }}"></div>
+    </details>
+  </div>
+  <fieldset class="field">
+    <legend>Temperature</legend>
+    <label class="choice"><input type="radio" name="units" value="imperial"{% if values.units != "metric" %} checked{% endif %}> Fahrenheit</label>
+    <label class="choice"><input type="radio" name="units" value="metric"{% if values.units == "metric" %} checked{% endif %}> Celsius</label>
+  </fieldset>
+  <button type="submit">{{ "Connect" if setup else "Save" }}</button>
+</form>
+<script>
+  const $ = id => document.getElementById(id);
+  let latest = 0;
+  $("zip").addEventListener("input", async () => {
+    const code = $("zip").value.trim(), turn = ++latest;
+    $("place").textContent = "";
+    if (!/^\d{5}(-\d{4})?$/.test(code)) return;
+    try {
+      const { place } = await (await fetch("/zip/" + code)).json();
+      if (turn === latest) $("place").textContent = place || "No such ZIP code. Check the number.";
+    } catch { /* the server checks it again on save */ }
+  });
+  if ($("show")) $("show").addEventListener("change", e => { $("password").type = e.target.checked ? "text" : "password"; });
+  if ($("rescan")) $("rescan").addEventListener("click", async e => {
+    const button = e.target, select = $("ssid"), chosen = select.value;
+    button.disabled = true; button.textContent = "Looking…";
+    try {
+      const found = await (await fetch("/networks")).json();
+      select.replaceChildren(new Option("Choose a network", ""), ...found.map(n => new Option(n.ssid, n.ssid)));
+      if (found.some(n => n.ssid === chosen)) select.value = chosen;
+      button.textContent = "Look for networks again";
+    } catch { button.textContent = "Couldn't look. Try again"; }
+    button.disabled = false;
+  });
+</script>
+{% endblock %}

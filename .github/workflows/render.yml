@@ -18,8 +18,8 @@ jobs:
             pillow: ""
     steps:
       - uses: actions/checkout@v7
-      - run: pip install requests "pillow${{ matrix.pillow && format('=={0}', matrix.pillow) || '' }}"
-      - run: bash -n install.sh
+      - run: pip install requests flask qrcode "pillow${{ matrix.pillow && format('=={0}', matrix.pillow) || '' }}"
+      - run: for script in install.sh setup_page/install.sh tools/*.sh; do bash -n "$script"; done
       - run: python -m unittest discover tests -v
       - run: python weather_station.py --demo --preview preview.png
       - run: python weather_station.py --demo --screen inky_what --preview preview-inky.png

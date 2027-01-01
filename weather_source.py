@@ -8,7 +8,7 @@ which the layouts, the cache, and sample_data.json are written against:
 Times are epoch seconds, precipitation is in mm, and pressure is in hPa, whatever the units setting.
 """
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 
 import requests
 

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block main %}
+{% if setup %}
+<h1>Joining {{ ssid }}</h1>
+<p class="unit"><strong>{{ station }}</strong></p>
+<p>The forecast for {{ place }} appears on the display in about two minutes. Your phone will go back to its usual Wi-Fi.</p>
+<p>If the password was wrong, the display shows the codes again so you can retry.</p>
+<p>To change the location later, open <strong>{{ address }}</strong> on the same Wi-Fi.</p>
+{% else %}
+<h1>Saved</h1>
+<p class="unit"><strong>{{ station }}</strong></p>
+<p>The forecast for {{ place }} appears on the display in about a minute.</p>
+<p><a href="/" style="color: var(--blue)">Back to settings</a></p>
+{% endif %}
+{% endblock %}
